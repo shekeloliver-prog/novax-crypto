@@ -264,3 +264,8 @@ export async function getDuelWins(userId: number): Promise<number> {
   );
   return Number(result.rows[0].count);
 }
+
+export async function getActiveDuelCount(): Promise<number> {
+  const result = await getPool().query<{ count: string }>(`SELECT count(*) FROM duels WHERE status = 'active'`);
+  return Number(result.rows[0].count);
+}

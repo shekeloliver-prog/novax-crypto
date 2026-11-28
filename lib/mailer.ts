@@ -15,13 +15,22 @@ function getTransport() {
   });
 }
 
-export async function sendEmail(to: string, subject: string, html: string): Promise<void> {
+export type EmailOptions = {
+  // Plain-text version, shown by clients that don't render HTML.
+  text?: string;
+  // Adds a List-Unsubscribe header so Gmail shows its own "Unsubscribe" link.
+  unsubscribeUrl?: string;
+};
+
+export async function sendEmail(to: string, subject: string, html: string, options: EmailOptions = {}): Promise<void> {
   const transport = getTransport();
   await transport.sendMail({
-    from: process.env.GMAIL_USER,
+    from: `NovaX <${process.env.GMAIL_USER}>`,
     to,
     subject,
     html,
+    text: options.text,
+    headers: options.unsubscribeUrl ? { "List-Unsubscribe": `<${options.unsubscribeUrl}>` } : undefined,
   });
 }
 

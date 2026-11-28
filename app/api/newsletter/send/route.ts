@@ -5,7 +5,13 @@ import {
   getLastSentAt,
   setLastSentAt,
 } from "@/lib/db";
-import { buildDigest, renderDigestEmailHtml } from "@/lib/newsletter";
+import {
+  buildDigest,
+  buildDigestSubject,
+  renderDigestEmailHtml,
+  renderDigestEmailText,
+} from "@/lib/newsletter";
+import { isAuthorizedCron } from "@/lib/cronAuth";
 import { sendDigestEmail } from "@/lib/mailer";
 
 export const runtime = "nodejs";
@@ -23,12 +29,7 @@ const SEND_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
 // secret can also be passed as ?secret=... in the URL instead of the
 // Authorization header — visit /api/newsletter/send?secret=YOUR_CRON_SECRET.
 async function handleSend(req: Request) {
-  const auth = req.headers.get("authorization");
-  const secretParam = new URL(req.url).searchParams.get("secret");
-  const authorized =
-    process.env.CRON_SECRET != null &&
-    (auth === `Bearer ${process.env.CRON_SECRET}` || secretParam === process.env.CRON_SECRET);
-  if (!authorized) {
+  if (!isAuthorizedCron(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -49,15 +50,16 @@ async function handleSend(req: Request) {
 
     const digest = await buildDigest();
     const baseUrl = process.env.PUBLIC_BASE_URL ?? new URL(req.url).origin;
-    const subject = `NovaX Crypto Digest — BTC dominance ${digest.dominance[0]?.pct.toFixed(1)}%`;
+    const subject = buildDigestSubject(digest);
 
     let sent = 0;
     const failures: string[] = [];
     for (const sub of subscribers) {
       const unsubscribeUrl = `${baseUrl}/api/unsubscribe?token=${sub.unsubscribe_token}`;
-      const html = renderDigestEmailHtml(digest, unsubscribeUrl);
+      const html = renderDigestEmailHtml(digest, unsubscribeUrl, baseUrl);
+      const text = renderDigestEmailText(digest, unsubscribeUrl, baseUrl);
       try {
-        await sendDigestEmail(sub.email, subject, html);
+        await sendDigestEmail(sub.email, subject, html, { text, unsubscribeUrl });
         sent++;
       } catch (err) {
         failures.push(sub.email + ": " + (err instanceof Error ? err.message : String(err)));

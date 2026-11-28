@@ -1,10 +1,19 @@
-// Digest content sourced entirely from free, no-key public sources:
+// Digest content sourced from free, no-key public sources:
 // CoinGecko (market dominance + trending coins), alternative.me (Fear & Greed
-// Index), public RSS feeds (news), QuickChart (chart images), and our own
-// Binance/Coinbase ticker feed (market snapshot + altcoin momentum).
+// Index + history), Frankfurter (fiat exchange rates), public RSS feeds (news),
+// QuickChart (chart images), our own Binance/Coinbase ticker feed (market
+// snapshot, gainers/losers, altcoin momentum), and NovaX's own database
+// (leaderboard + duels). Every optional section degrades to "missing" instead
+// of failing the whole email.
 
 import Parser from "rss-parser";
 import { fetchAllTickers, type Ticker } from "./binance";
+import { ensureSchema, getLeaderboardUsers, STARTING_CASH_BALANCE } from "./db";
+import { ensureExtraSchema, getActiveDuelCount } from "./dbExtra";
+import { pickQuiz, pickTip, pickWord, type GlossaryTerm } from "./newsletterContent";
+import type { QuizQuestion } from "./quiz";
+
+export { renderDigestEmailHtml, renderDigestEmailText, buildDigestSubject } from "./newsletterRender";
 
 const rssParser = new Parser();
 const NEWS_FEEDS = [
@@ -13,12 +22,25 @@ const NEWS_FEEDS = [
 ];
 
 export type DominanceEntry = { symbol: string; pct: number };
-export type NewsEntry = { title: string; url: string; source: string; snippet: string };
-export type FearGreed = { value: number; classification: string };
+export type NewsEntry = { title: string; url: string; source: string; snippet: string; publishedAt: number };
+export type FearGreedPoint = { value: number; classification: string };
+export type FearGreed = FearGreedPoint & {
+  yesterday: FearGreedPoint | null;
+  lastWeek: FearGreedPoint | null;
+  lastMonth: FearGreedPoint | null;
+};
 export type TrendingCoin = { name: string; symbol: string; changePct: number | null };
 export type AltcoinMomentum = { pct: number; leading: "Bitcoin" | "Altcoins" };
+export type Breadth = { up: number; down: number; avgChange: number };
+export type FiatRates = { date: string; rates: { code: string; perUsd: number }[] };
+export type ArenaData = {
+  totalPlayers: number;
+  activeDuels: number;
+  top: { name: string; gainPct: number }[];
+};
 
 export type DigestData = {
+  generatedAt: string;
   dominance: DominanceEntry[];
   totalMarketCapUsd: number;
   marketCapChange24h: number;
@@ -29,6 +51,14 @@ export type DigestData = {
   trending: TrendingCoin[];
   snapshot: Ticker[];
   altcoinMomentum: AltcoinMomentum | null;
+  breadth: Breadth | null;
+  gainers: Ticker[];
+  losers: Ticker[];
+  fiat: FiatRates | null;
+  arena: ArenaData | null;
+  wordOfTheDay: GlossaryTerm;
+  tipOfTheDay: string;
+  quizOfTheDay: QuizQuestion;
 };
 
 export async function fetchDominance(): Promise<{
@@ -52,12 +82,18 @@ export async function fetchDominance(): Promise<{
 }
 
 export async function fetchFearGreed(): Promise<FearGreed> {
-  const res = await fetch("https://api.alternative.me/fng/?limit=1", { cache: "no-store" });
+  // 31 entries, newest first: [0] today, [1] yesterday, [7] last week, [30] last month.
+  const res = await fetch("https://api.alternative.me/fng/?limit=31", { cache: "no-store" });
   if (!res.ok) throw new Error("Fear & Greed API error " + res.status);
   const json = await res.json();
-  const entry = json.data?.[0];
-  if (!entry) throw new Error("Fear & Greed API returned no data");
-  return { value: Number(entry.value), classification: entry.value_classification };
+  const entries: { value: string; value_classification: string }[] = json.data ?? [];
+  const point = (i: number): FearGreedPoint | null => {
+    const e = entries[i];
+    return e ? { value: Number(e.value), classification: e.value_classification } : null;
+  };
+  const now = point(0);
+  if (!now) throw new Error("Fear & Greed API returned no data");
+  return { ...now, yesterday: point(1), lastWeek: point(7), lastMonth: point(30) };
 }
 
 export async function fetchTrendingCoins(limit = 5): Promise<TrendingCoin[]> {
@@ -74,6 +110,62 @@ export async function fetchTrendingCoins(limit = 5): Promise<TrendingCoin[]> {
   }));
 }
 
+const FIAT_CODES = ["ILS", "EUR", "GBP", "JPY"];
+
+export async function fetchFiatRates(): Promise<FiatRates> {
+  const res = await fetch(`https://api.frankfurter.app/latest?from=USD&to=${FIAT_CODES.join(",")}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Frankfurter API error " + res.status);
+  const json: { date: string; rates: Record<string, number> } = await res.json();
+  const rates = FIAT_CODES.filter((c) => typeof json.rates?.[c] === "number").map((code) => ({
+    code,
+    perUsd: json.rates[code],
+  }));
+  if (rates.length === 0) throw new Error("Frankfurter API returned no rates");
+  return { date: json.date, rates };
+}
+
+// Top paper traders and live duel count from NovaX's own database.
+export async function fetchArena(snapshot: Ticker[]): Promise<ArenaData | null> {
+  if (snapshot.length === 0) return null;
+  const priceMap = new Map(snapshot.map((t) => [t.symbol, t.lastPrice]));
+
+  await ensureSchema();
+  const users = await getLeaderboardUsers();
+
+  const ranked: { name: string; gainPct: number }[] = [];
+  for (const u of users) {
+    if (u.holdings.length === 0 && u.cashBalance === STARTING_CASH_BALANCE) continue; // hasn't played yet
+    let total = u.cashBalance;
+    let complete = true;
+    for (const h of u.holdings) {
+      const price = priceMap.get(h.symbol);
+      if (price == null) {
+        complete = false;
+        break;
+      }
+      total += h.quantity * price;
+    }
+    if (!complete) continue;
+    ranked.push({
+      name: u.displayName ?? `Trader${u.id}`,
+      gainPct: ((total - STARTING_CASH_BALANCE) / STARTING_CASH_BALANCE) * 100,
+    });
+  }
+  ranked.sort((a, b) => b.gainPct - a.gainPct);
+
+  let activeDuels = 0;
+  try {
+    await ensureExtraSchema();
+    activeDuels = await getActiveDuelCount();
+  } catch {
+    // the duels table is optional for the email
+  }
+
+  return { totalPlayers: users.length, activeDuels, top: ranked.slice(0, 5) };
+}
+
 export function computeAltcoinMomentum(snapshot: Ticker[]): AltcoinMomentum | null {
   const btc = snapshot.find((t) => t.symbol === "BTC");
   const others = snapshot.filter((t) => t.symbol !== "BTC");
@@ -83,23 +175,28 @@ export function computeAltcoinMomentum(snapshot: Ticker[]): AltcoinMomentum | nu
   return { pct, leading: pct >= 50 ? "Altcoins" : "Bitcoin" };
 }
 
-type NewsItem = NewsEntry & { publishedAt: number };
+export function computeBreadth(snapshot: Ticker[]): Breadth | null {
+  if (snapshot.length === 0) return null;
+  const up = snapshot.filter((t) => t.priceChangePercent >= 0).length;
+  const avgChange = snapshot.reduce((s, t) => s + t.priceChangePercent, 0) / snapshot.length;
+  return { up, down: snapshot.length - up, avgChange };
+}
 
-export async function fetchNews(limit = 5): Promise<NewsEntry[]> {
+export async function fetchNews(limit = 6): Promise<NewsEntry[]> {
   const perFeed = await Promise.allSettled(
-    NEWS_FEEDS.map(async (feed): Promise<NewsItem[]> => {
+    NEWS_FEEDS.map(async (feed): Promise<NewsEntry[]> => {
       const parsed = await rssParser.parseURL(feed.url);
       return (parsed.items ?? []).map((item) => ({
         title: item.title ?? "",
         url: item.link ?? "",
         source: feed.source,
         publishedAt: item.pubDate ? new Date(item.pubDate).getTime() : 0,
-        snippet: (item.contentSnippet ?? "").replace(/\s+/g, " ").trim().slice(0, 140),
+        snippet: (item.contentSnippet ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
       }));
     })
   );
 
-  const items: NewsItem[] = [];
+  const items: NewsEntry[] = [];
   for (const result of perFeed) {
     if (result.status === "fulfilled") items.push(...result.value);
   }
@@ -107,8 +204,7 @@ export async function fetchNews(limit = 5): Promise<NewsEntry[]> {
   return items
     .filter((item) => item.title && item.url)
     .sort((a, b) => b.publishedAt - a.publishedAt)
-    .slice(0, limit)
-    .map(({ title, url, source, snippet }) => ({ title, url, source, snippet }));
+    .slice(0, limit);
 }
 
 export function buildDominanceChartUrl(dominance: DominanceEntry[]): string {
@@ -139,9 +235,13 @@ export function buildDominanceChartUrl(dominance: DominanceEntry[]): string {
 
 export function buildMoversChartUrl(snapshot: Ticker[]): string | null {
   if (snapshot.length === 0) return null;
-  const sorted = [...snapshot].sort((a, b) => b.priceChangePercent - a.priceChangePercent).slice(0, 8);
-  const labels = sorted.map((t) => t.symbol);
-  const data = sorted.map((t) => Math.round(t.priceChangePercent * 100) / 100);
+  const sorted = [...snapshot].sort((a, b) => b.priceChangePercent - a.priceChangePercent);
+  // Four biggest gainers and four biggest losers, so the chart shows both ends.
+  const picked = [...sorted.slice(0, 4), ...sorted.slice(-4)].filter(
+    (t, i, arr) => arr.findIndex((x) => x.symbol === t.symbol) === i
+  );
+  const labels = picked.map((t) => t.symbol);
+  const data = picked.map((t) => Math.round(t.priceChangePercent * 100) / 100);
   const colors = data.map((v) => (v >= 0 ? "#34D399" : "#F26D6D"));
   const config = {
     type: "bar",
@@ -149,7 +249,7 @@ export function buildMoversChartUrl(snapshot: Ticker[]): string | null {
     options: {
       plugins: {
         legend: { display: false },
-        title: { display: true, text: "24H Price Change (%)", font: { size: 18 } },
+        title: { display: true, text: "Biggest Movers, 24H (%)", font: { size: 18 } },
       },
     },
   };
@@ -157,22 +257,26 @@ export function buildMoversChartUrl(snapshot: Ticker[]): string | null {
   return `https://quickchart.io/chart?c=${encoded}&w=560&h=320&backgroundColor=white`;
 }
 
-export async function buildDigest(): Promise<DigestData> {
-  const [
-    { dominance, totalMarketCapUsd, marketCapChange24h },
-    news,
-    fearGreed,
-    trending,
-    snapshot,
-  ] = await Promise.all([
-    fetchDominance(),
-    fetchNews(),
-    fetchFearGreed().catch(() => null),
-    fetchTrendingCoins().catch(() => []),
-    fetchAllTickers().catch(() => []),
-  ]);
+export async function buildDigest(now: Date = new Date()): Promise<DigestData> {
+  const [{ dominance, totalMarketCapUsd, marketCapChange24h }, news, fearGreed, trending, snapshot, fiat] =
+    await Promise.all([
+      fetchDominance(),
+      fetchNews(),
+      fetchFearGreed().catch(() => null),
+      fetchTrendingCoins().catch(() => []),
+      fetchAllTickers().catch(() => []),
+      fetchFiatRates().catch(() => null),
+    ]);
+
+  const arena = await fetchArena(snapshot).catch((err) => {
+    console.error("digest arena section failed:", err);
+    return null;
+  });
+
+  const byChange = [...snapshot].sort((a, b) => b.priceChangePercent - a.priceChangePercent);
 
   return {
+    generatedAt: now.toISOString(),
     dominance,
     totalMarketCapUsd,
     marketCapChange24h,
@@ -183,208 +287,13 @@ export async function buildDigest(): Promise<DigestData> {
     trending,
     snapshot,
     altcoinMomentum: computeAltcoinMomentum(snapshot),
+    breadth: computeBreadth(snapshot),
+    gainers: byChange.slice(0, 5),
+    losers: byChange.slice(-5).reverse(),
+    fiat,
+    arena,
+    wordOfTheDay: pickWord(now),
+    tipOfTheDay: pickTip(now),
+    quizOfTheDay: pickQuiz(now),
   };
-}
-
-function formatUsdCompact(value: number): string {
-  if (value >= 1e12) return "$" + (value / 1e12).toFixed(2) + "T";
-  if (value >= 1e9) return "$" + (value / 1e9).toFixed(2) + "B";
-  return "$" + value.toLocaleString("en-US");
-}
-
-function formatPrice(value: number): string {
-  if (value >= 1000) return value.toLocaleString("en-US", { maximumFractionDigits: 0 });
-  if (value >= 1) return value.toFixed(2);
-  return value.toFixed(4);
-}
-
-function fearGreedColor(classification: string): string {
-  const c = classification.toLowerCase();
-  if (c.includes("extreme fear")) return "#F26D6D";
-  if (c.includes("fear")) return "#FB923C";
-  if (c.includes("extreme greed")) return "#10B981";
-  if (c.includes("greed")) return "#34D399";
-  return "#F0B429";
-}
-
-function changeColorFor(pct: number): string {
-  return pct >= 0 ? "#34D399" : "#F26D6D";
-}
-
-function sectionTitle(text: string): string {
-  return `<h2 style="font-size:14px;letter-spacing:0.04em;text-transform:uppercase;color:#8b95a5;margin:28px 0 10px;">${text}</h2>`;
-}
-
-export function renderDigestEmailHtml(digest: DigestData, unsubscribeUrl: string): string {
-  const changeColor = changeColorFor(digest.marketCapChange24h);
-  const changeSign = digest.marketCapChange24h >= 0 ? "+" : "";
-
-  const dominanceRows = digest.dominance
-    .map(
-      (d) => `
-        <tr>
-          <td style="padding:6px 0;color:#171b21;font-weight:600;">${d.symbol}</td>
-          <td style="padding:6px 0;text-align:right;color:#5b6472;">${d.pct.toFixed(1)}%</td>
-        </tr>`
-    )
-    .join("");
-
-  const fearGreedSection = digest.fearGreed
-    ? (() => {
-        const fg = digest.fearGreed!;
-        const color = fearGreedColor(fg.classification);
-        const zones = ["#F26D6D", "#FB923C", "#F0B429", "#34D399", "#10B981"];
-        const activeZone = Math.min(4, Math.floor(fg.value / 20));
-        const zoneCells = zones
-          .map(
-            (z, i) =>
-              `<td style="height:10px;background:${z};opacity:${i === activeZone ? "1" : "0.25"};${
-                i === 0 ? "border-radius:5px 0 0 5px;" : ""
-              }${i === zones.length - 1 ? "border-radius:0 5px 5px 0;" : ""}"></td>`
-          )
-          .join("");
-        return `
-        ${sectionTitle("Fear &amp; Greed Index")}
-        <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:6px;">
-          <tr>${zoneCells}</tr>
-        </table>
-        <p style="margin:0;font-size:14px;color:#171b21;">
-          <span style="font-weight:800;font-size:20px;color:${color};">${fg.value}</span>
-          <span style="color:${color};font-weight:600;">&nbsp;${fg.classification}</span>
-        </p>`;
-      })()
-    : "";
-
-  const trendingRows = digest.trending
-    .map((t) => {
-      const changeStr =
-        t.changePct == null ? "" : `<span style="color:${changeColorFor(t.changePct)};font-weight:600;">${t.changePct >= 0 ? "+" : ""}${t.changePct.toFixed(1)}%</span>`;
-      return `
-        <tr>
-          <td style="padding:6px 0;color:#171b21;font-weight:600;">${t.name} <span style="color:#8b95a5;font-weight:400;">${t.symbol}</span></td>
-          <td style="padding:6px 0;text-align:right;">${changeStr}</td>
-        </tr>`;
-    })
-    .join("");
-
-  const trendingSection =
-    digest.trending.length > 0
-      ? `
-        ${sectionTitle("🔥 Trending Coins")}
-        <table width="100%" cellpadding="0" cellspacing="0">
-          ${trendingRows}
-        </table>`
-      : "";
-
-  const snapshotRows = digest.snapshot
-    .slice(0, 10)
-    .map(
-      (t) => `
-        <tr>
-          <td style="padding:6px 0;color:#171b21;font-weight:600;border-top:1px solid #f0f1f3;">${t.symbol}</td>
-          <td style="padding:6px 0;text-align:right;color:#171b21;border-top:1px solid #f0f1f3;">$${formatPrice(t.lastPrice)}</td>
-          <td style="padding:6px 0;text-align:right;border-top:1px solid #f0f1f3;color:${changeColorFor(t.priceChangePercent)};font-weight:600;">${t.priceChangePercent >= 0 ? "+" : ""}${t.priceChangePercent.toFixed(2)}%</td>
-        </tr>`
-    )
-    .join("");
-
-  const snapshotSection =
-    digest.snapshot.length > 0
-      ? `
-        ${sectionTitle("Market Snapshot")}
-        <table width="100%" cellpadding="0" cellspacing="0">
-          <tr>
-            <td style="padding:0 0 6px;color:#8b95a5;font-size:12px;">Asset</td>
-            <td style="padding:0 0 6px;text-align:right;color:#8b95a5;font-size:12px;">Price</td>
-            <td style="padding:0 0 6px;text-align:right;color:#8b95a5;font-size:12px;">24H</td>
-          </tr>
-          ${snapshotRows}
-        </table>
-        ${digest.moversChartImageUrl ? `<img src="${digest.moversChartImageUrl}" alt="24h price change by asset" width="100%" style="display:block;border-radius:8px;margin-top:14px;" />` : ""}`
-      : "";
-
-  const altcoinSection = digest.altcoinMomentum
-    ? (() => {
-        const m = digest.altcoinMomentum!;
-        const altPct = m.pct;
-        const btcPct = 100 - altPct;
-        return `
-        ${sectionTitle("Altcoin Momentum (24h)")}
-        <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:6px;">
-          <tr>
-            <td style="height:10px;background:#F0B429;border-radius:5px 0 0 5px;width:${btcPct}%;"></td>
-            <td style="height:10px;background:#60A5FA;border-radius:0 5px 5px 0;width:${altPct}%;"></td>
-          </tr>
-        </table>
-        <p style="margin:0;font-size:13px;color:#5b6472;">
-          <span style="color:#171b21;font-weight:700;">${altPct}%</span> of tracked altcoins are outperforming Bitcoin today &mdash;
-          <strong style="color:#171b21;">${m.leading}</strong> leading.
-        </p>`;
-      })()
-    : "";
-
-  const newsCards = digest.news
-    .map(
-      (n) => `
-        <tr>
-          <td style="padding:16px 0;border-top:1px solid #e5e7eb;">
-            <a href="${n.url}" style="color:#171b21;font-weight:700;text-decoration:none;font-size:15px;">${n.title}</a>
-            <div style="color:#8b95a5;font-size:12px;margin:2px 0 8px;">${n.source}</div>
-            ${n.snippet ? `<p style="margin:0 0 10px;color:#5b6472;font-size:13px;line-height:1.5;">${n.snippet}${n.snippet.length >= 140 ? "…" : ""}</p>` : ""}
-            <a href="${n.url}" style="display:inline-block;background:#171b21;color:#ffffff;text-decoration:none;font-size:12px;font-weight:600;padding:8px 14px;border-radius:6px;">Read More →</a>
-          </td>
-        </tr>`
-    )
-    .join("");
-
-  const newsSection =
-    digest.news.length > 0
-      ? `
-        ${sectionTitle("Top Headlines")}
-        <table width="100%" cellpadding="0" cellspacing="0">
-          ${newsCards}
-        </table>`
-      : "";
-
-  return `
-<!doctype html>
-<html>
-<body style="margin:0;padding:0;background:#f2f3f5;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;">
-    <tr>
-      <td style="background:#0b0e13;padding:20px 24px;">
-        <span style="color:#f0b429;font-weight:800;font-size:20px;">NovaX</span>
-        <span style="color:#8b95a5;font-size:13px;margin-left:8px;">Crypto Digest</span>
-      </td>
-    </tr>
-    <tr>
-      <td style="padding:24px;">
-        <p style="color:#171b21;font-size:14px;margin:0 0 16px;">
-          Total crypto market cap: <strong>${formatUsdCompact(digest.totalMarketCapUsd)}</strong>
-          <span style="color:${changeColor};font-weight:600;">(${changeSign}${digest.marketCapChange24h.toFixed(2)}% / 24h)</span>
-        </p>
-
-        ${fearGreedSection}
-        ${altcoinSection}
-        ${trendingSection}
-
-        ${sectionTitle("Market Cap Dominance")}
-        <img src="${digest.chartImageUrl}" alt="Market cap dominance chart" width="100%" style="display:block;border-radius:8px;margin-bottom:12px;" />
-        <table width="100%" cellpadding="0" cellspacing="0">
-          ${dominanceRows}
-        </table>
-
-        ${snapshotSection}
-        ${newsSection}
-      </td>
-    </tr>
-    <tr>
-      <td style="padding:16px 24px;background:#f7f8fa;color:#8b95a5;font-size:11px;">
-        Market data via CoinGecko, alternative.me &amp; live exchange feeds. News via CoinDesk &amp; CoinTelegraph. Not financial advice.
-        <a href="${unsubscribeUrl}" style="color:#8b95a5;">Unsubscribe</a>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`;
 }
