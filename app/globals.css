@@ -12,6 +12,30 @@
   --font-mono: var(--font-geist-mono);
 }
 
+@keyframes novax-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.novax-marquee {
+  animation: novax-marquee 70s linear infinite;
+  width: max-content;
+}
+
+.novax-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .novax-marquee {
+    animation: none;
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);

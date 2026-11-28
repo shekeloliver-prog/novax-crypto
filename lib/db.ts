@@ -1,10 +1,14 @@
-import { Pool, type PoolClient } from "pg";
+import { Pool, types, type PoolClient } from "pg";
+
+// Postgres returns NUMERIC columns as strings, which made "cash + holdings"
+// join text instead of adding. Parse them as numbers everywhere.
+types.setTypeParser(types.builtins.NUMERIC, (value: string) => parseFloat(value));
 
 // Any standard Postgres connection string works here (Neon, Supabase,
 // Railway, etc.) — set DATABASE_URL in your deployment environment.
 let pool: Pool | null = null;
 
-function getPool(): Pool {
+export function getPool(): Pool {
   if (!pool) {
     if (!process.env.DATABASE_URL) {
       throw new Error("DATABASE_URL is not set");

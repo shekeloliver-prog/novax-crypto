@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ensureSchema, getUserById, getHoldings, getTrades, STARTING_CASH_BALANCE } from "@/lib/db";
 import { getSessionUserId } from "@/lib/auth";
 import { fetchTicker } from "@/lib/binance";
+import { ensureExtraSchema, getSnapshots, recordSnapshot } from "@/lib/dbExtra";
 
 export const runtime = "nodejs";
 
@@ -32,6 +33,16 @@ export async function GET() {
     const holdingsValue = priced.reduce((sum, h) => sum + h.value, 0);
     const totalValue = user.cash_balance + holdingsValue;
 
+    // Equity-curve history is a bonus, so a problem here never blocks the portfolio.
+    let history: { t: number; v: number }[] = [];
+    try {
+      await ensureExtraSchema();
+      if (priced.every((h) => h.price !== null)) await recordSnapshot(userId, totalValue);
+      history = await getSnapshots(userId);
+    } catch (err) {
+      console.error("portfolio history failed:", err);
+    }
+
     return NextResponse.json({
       email: user.email,
       displayName: user.display_name,
@@ -44,6 +55,7 @@ export async function GET() {
       gainLoss: totalValue - STARTING_CASH_BALANCE,
       gainLossPct: ((totalValue - STARTING_CASH_BALANCE) / STARTING_CASH_BALANCE) * 100,
       trades,
+      history,
     });
   } catch (err) {
     console.error("portfolio fetch failed:", err);

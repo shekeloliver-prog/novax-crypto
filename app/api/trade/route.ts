@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { ensureSchema, executeTrade } from "@/lib/db";
 import { getSessionUserId } from "@/lib/auth";
 import { fetchTicker, SYMBOL_MAP } from "@/lib/binance";
+import { ensureExtraSchema } from "@/lib/dbExtra";
+import { evaluateTradeAchievements } from "@/lib/achievementEngine";
+import type { Achievement } from "@/lib/achievements";
 
 export const runtime = "nodejs";
 
@@ -30,7 +33,18 @@ export async function POST(req: Request) {
     await ensureSchema();
     const ticker = await fetchTicker(symbol);
     const result = await executeTrade(userId, symbol, side, quantity, ticker.lastPrice);
+
+    // Badges must never be able to break a trade that already went through.
+    let unlocked: Achievement[] = [];
+    try {
+      await ensureExtraSchema();
+      unlocked = await evaluateTradeAchievements(userId);
+    } catch (err) {
+      console.error("achievement check failed:", err);
+    }
+
     return NextResponse.json({
+      unlocked,
       symbol,
       side,
       quantity,

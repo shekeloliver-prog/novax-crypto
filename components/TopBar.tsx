@@ -5,9 +5,12 @@ import Link from "next/link";
 
 const NAV_LINKS = [
   { href: "/", label: "Markets" },
-  { href: "/#portfolio", label: "Sample" },
+  { href: "/heatmap", label: "Heatmap" },
   { href: "/trade", label: "Trade" },
+  { href: "/duels", label: "Duels" },
   { href: "/leaderboard", label: "Leaderboard" },
+  { href: "/achievements", label: "Badges" },
+  { href: "/academy", label: "Academy" },
   { href: "/currency", label: "Currency" },
   { href: "/subscribe", label: "Digest" },
   { href: "/settings", label: "Settings" },
@@ -29,7 +32,7 @@ export function TopBar() {
           </span>
         </div>
 
-        <nav className="hidden md:flex items-center gap-6 text-sm text-zinc-400">
+        <nav className="hidden xl:flex items-center gap-5 text-sm text-zinc-400">
           {NAV_LINKS.map((link) => (
             <Link key={link.href} className="hover:text-zinc-100" href={link.href}>
               {link.label}
@@ -51,7 +54,7 @@ export function TopBar() {
             onClick={() => setMenuOpen((v) => !v)}
             aria-label="Toggle menu"
             aria-expanded={menuOpen}
-            className="md:hidden text-zinc-400 hover:text-zinc-100 cursor-pointer p-1"
+            className="xl:hidden text-zinc-400 hover:text-zinc-100 cursor-pointer p-1"
           >
             {menuOpen ? (
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -67,7 +70,7 @@ export function TopBar() {
       </div>
 
       {menuOpen && (
-        <nav className="md:hidden flex flex-col border-t border-zinc-800 px-4 sm:px-6 py-2 text-sm text-zinc-400 bg-zinc-950">
+        <nav className="xl:hidden flex flex-col border-t border-zinc-800 px-4 sm:px-6 py-2 text-sm text-zinc-400 bg-zinc-950">
           {NAV_LINKS.map((link) => (
             <Link
               key={link.href}

@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { COINS } from "@/lib/coins";
+import { EquityCurve } from "@/components/EquityCurve";
 
+type UnlockedBadge = { key: string; name: string; emoji: string; description: string };
 type Holding = { symbol: string; quantity: number; price: number | null; value: number };
 type Trade = { id: number; symbol: string; side: "buy" | "sell"; quantity: number; price: number; total: number; created_at: string };
 type Portfolio = {
@@ -17,6 +19,7 @@ type Portfolio = {
   gainLoss: number;
   gainLossPct: number;
   trades: Trade[];
+  history?: { t: number; v: number }[];
 };
 type Ticker = { symbol: string; lastPrice: number; priceChangePercent: number };
 
@@ -46,6 +49,7 @@ export default function TradePage() {
   const [tradeQty, setTradeQty] = useState("");
   const [tradeError, setTradeError] = useState("");
   const [tradeLoading, setTradeLoading] = useState(false);
+  const [newBadges, setNewBadges] = useState<UnlockedBadge[]>([]);
 
   async function loadPortfolio() {
     const res = await fetch("/api/portfolio");
@@ -191,6 +195,7 @@ export default function TradePage() {
         return;
       }
       setTradeQty("");
+      if (Array.isArray(data.unlocked) && data.unlocked.length > 0) setNewBadges(data.unlocked);
       await loadPortfolio();
     } catch {
       setTradeError("Network error — try again.");
@@ -388,6 +393,18 @@ export default function TradePage() {
         </div>
         <div className="flex items-center gap-2">
           <Link
+            href="/duels"
+            className="text-xs text-zinc-500 hover:text-zinc-300 border border-zinc-800 rounded px-2 py-1"
+          >
+            Duels
+          </Link>
+          <Link
+            href="/achievements"
+            className="text-xs text-zinc-500 hover:text-zinc-300 border border-zinc-800 rounded px-2 py-1"
+          >
+            Badges
+          </Link>
+          <Link
             href="/leaderboard"
             className="text-xs text-zinc-500 hover:text-zinc-300 border border-zinc-800 rounded px-2 py-1"
           >
@@ -407,6 +424,26 @@ export default function TradePage() {
           </button>
         </div>
       </div>
+
+      {newBadges.length > 0 && (
+        <div className="flex items-start justify-between gap-3 border border-emerald-500/40 bg-emerald-500/10 rounded-lg px-4 py-3">
+          <div className="text-sm text-emerald-200">
+            {newBadges.map((b) => (
+              <div key={b.key}>
+                {b.emoji} Badge unlocked: <strong>{b.name}</strong>{" "}
+                <span className="text-emerald-300/70">— {b.description}</span>
+              </div>
+            ))}
+          </div>
+          <button
+            onClick={() => setNewBadges([])}
+            aria-label="Dismiss"
+            className="text-emerald-300/70 hover:text-emerald-100 cursor-pointer text-sm"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {!portfolio.displayName && (
         <form
@@ -457,6 +494,8 @@ export default function TradePage() {
           <div className="text-lg font-semibold text-zinc-100">{formatUsd(portfolio.holdingsValue)}</div>
         </div>
       </div>
+
+      <EquityCurve history={portfolio.history ?? []} startingBalance={portfolio.startingBalance} />
 
       <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4">
         <div className="border border-zinc-800 rounded-lg p-4">

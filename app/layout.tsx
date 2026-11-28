@@ -4,6 +4,7 @@ import "./globals.css";
 import Link from "next/link";
 import { DemoBanner } from "@/components/DemoBanner";
 import { TopBar } from "@/components/TopBar";
+import { TickerTape } from "@/components/TickerTape";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -16,7 +17,7 @@ const geistMono = Geist_Mono({
 });
 
 const SITE_DESCRIPTION =
-  "Live crypto prices and charts, simulated paper trading with real accounts, a global leaderboard, and a fiat currency converter — all free, no real money involved.";
+  "Live crypto prices and charts, paper trading with real accounts, 1v1 trading duels, a global leaderboard, badges, a market heatmap, and a crypto quiz — all free, no real money involved.";
 
 export const metadata: Metadata = {
   title: "NovaX — Live Crypto Market Dashboard",
@@ -47,6 +48,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-zinc-950 text-zinc-100">
         <DemoBanner />
         <TopBar />
+        <TickerTape />
         {children}
         <footer className="text-center text-xs text-zinc-600 py-6 border-t border-zinc-900 mt-auto flex flex-col items-center gap-2">
           <div className="flex items-center gap-3">
