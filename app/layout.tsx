@@ -52,9 +52,10 @@ export const metadata: Metadata = {
     description: DEFAULT_DESCRIPTION,
     images: [OG_IMAGE.url],
   },
-  // Set NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION in Vercel to verify the site in
-  // Google Search Console with the "HTML tag" method.
-  verification: { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION },
+  // Proves to Google Search Console that this site belongs to us.
+  verification: {
+    google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION ?? "nplQK1YkThpWX1MksomvDMKEzGQ3BYmIf8qfyN7fddA",
+  },
 };
 
 const structuredData = {
