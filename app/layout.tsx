@@ -5,6 +5,7 @@ import Link from "next/link";
 import { DemoBanner } from "@/components/DemoBanner";
 import { TopBar } from "@/components/TopBar";
 import { TickerTape } from "@/components/TickerTape";
+import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, OG_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -16,23 +17,69 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-const SITE_DESCRIPTION =
-  "Live crypto prices and charts, paper trading with real accounts, 1v1 trading duels, a global leaderboard, badges, a market heatmap, and a crypto quiz — all free, no real money involved.";
-
 export const metadata: Metadata = {
-  title: "NovaX — Live Crypto Market Dashboard",
-  description: SITE_DESCRIPTION,
+  metadataBase: new URL(SITE_URL),
+  title: { default: DEFAULT_TITLE, template: `%s | ${SITE_NAME}` },
+  description: DEFAULT_DESCRIPTION,
+  applicationName: SITE_NAME,
+  keywords: [
+    "crypto prices",
+    "live crypto prices",
+    "crypto paper trading",
+    "crypto trading simulator",
+    "practice crypto trading",
+    "crypto heatmap",
+    "bitcoin price",
+    "crypto leaderboard",
+    "crypto quiz",
+    "currency converter",
+  ],
   icons: { icon: "/favicon.ico" },
+  alternates: { canonical: "/" },
+  robots: { index: true, follow: true },
   openGraph: {
-    title: "NovaX — Live Crypto Market Dashboard",
-    description: SITE_DESCRIPTION,
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    url: "/",
+    siteName: SITE_NAME,
     type: "website",
+    locale: "en_US",
+    images: [OG_IMAGE],
   },
   twitter: {
-    card: "summary",
-    title: "NovaX — Live Crypto Market Dashboard",
-    description: SITE_DESCRIPTION,
+    card: "summary_large_image",
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    images: [OG_IMAGE.url],
   },
+  // Set NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION in Vercel to verify the site in
+  // Google Search Console with the "HTML tag" method.
+  verification: { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION },
+};
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#website`,
+      url: SITE_URL,
+      name: SITE_NAME,
+      description: DEFAULT_DESCRIPTION,
+      inLanguage: "en",
+    },
+    {
+      "@type": "WebApplication",
+      "@id": `${SITE_URL}/#app`,
+      url: SITE_URL,
+      name: SITE_NAME,
+      description: DEFAULT_DESCRIPTION,
+      applicationCategory: "FinanceApplication",
+      operatingSystem: "Any",
+      isAccessibleForFree: true,
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    },
+  ],
 };
 
 export default function RootLayout({
@@ -46,6 +93,7 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased dark`}
     >
       <body className="min-h-full flex flex-col bg-zinc-950 text-zinc-100">
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
         <DemoBanner />
         <TopBar />
         <TickerTape />
